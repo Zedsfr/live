@@ -1,58 +1,58 @@
-// backend/server.js
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const WebSocket = require("ws");
 
-// === 1️⃣ Serveur HTTP pour servir ton index.html ===
-const httpServer = http.createServer((req, res) => {
+const server = http.createServer((req, res) => {
   if (req.url === "/" || req.url === "/chat") {
-    const filePath = path.join(__dirname, "../index.html");
-    fs.readFile(filePath, (err, data) => {
-      if (err) {
-        res.writeHead(500);
-        res.end("Erreur serveur");
-        return;
-      }
+    fs.readFile(path.join(__dirname, "../index.html"), (err, data) => {
+      if (err) return res.end("Erreur serveur");
       res.writeHead(200, { "Content-Type": "text/html" });
       res.end(data);
     });
   } else {
-    res.writeHead(404);
-    res.end("Page non trouvée");
+    res.writeHead(404); res.end("Page non trouvée");
   }
 });
 
-// === 2️⃣ Lancer le serveur HTTP ===
-const PORT = 4600;
-httpServer.listen(PORT, () => {
-  console.log(`✅ Serveur HTTP prêt sur : http://localhost:${PORT}/chat`);
-});
+const wss = new WebSocket.Server({ server });
 
-// === 3️⃣ Attacher un serveur WebSocket au serveur HTTP ===
-const wss = new WebSocket.Server({ server: httpServer });
+const clients = new Map(); // socket => { username, blocked: Set }
 
 wss.on("connection", (socket) => {
-  console.log("💬 Un client est connecté !");
+  clients.set(socket, { username: null, blocked: new Set() });
 
   socket.on("message", (msg) => {
-    console.log("📩 Message reçu :", msg.toString());
+    try {
+      const data = JSON.parse(msg.toString());
+      const clientData = clients.get(socket);
 
-    // Répète le message à tous les autres clients connectés
-    wss.clients.forEach((client) => {
-      if (client !== socket && client.readyState === WebSocket.OPEN) {
-        client.send(msg.toString());
+      if (data.type === "login") {
+        clientData.username = data.username;
+        socket.send(JSON.stringify({ from: "Serveur", text: `Bienvenue ${data.username}` }));
+      } 
+      else if (data.type === "block" && data.target) {
+        clientData.blocked.add(data.target);
+        socket.send(JSON.stringify({ from: "Serveur", text: `Tu as bloqué ${data.target}` }));
       }
-    });
+      else if (data.type === "unblock" && data.target) {
+        clientData.blocked.delete(data.target);
+        socket.send(JSON.stringify({ from: "Serveur", text: `Tu as débloqué ${data.target}` }));
+      } 
+      else if (data.from && data.text) {
+        wss.clients.forEach((client) => {
+          if (client.readyState === WebSocket.OPEN) {
+            const cData = clients.get(client);
+            if (!cData.blocked.has(data.from)) {
+              client.send(JSON.stringify({ from: data.from, text: data.text }));
+            }
+          }
+        });
+      }
+    } catch (e) { console.error(e); }
   });
+
+  socket.on("close", () => { clients.delete(socket); });
 });
 
-// === 4️⃣ Envoyer un message à tous les clients depuis le terminal ===
-process.stdin.on("data", (data) => {
-  const message = data.toString().trim();
-  wss.clients.forEach((client) => {
-    if (client.readyState === WebSocket.OPEN) {
-      client.send(`🖥️ Admin: ${message}`);
-    }
-  });
-});
+server.listen(4600, () => console.log("Serveur prêt sur http://localhost:4600"));
